@@ -132,7 +132,7 @@ try{
   const memoryDir=join(output,currentProfile);await mkdir(join(memoryDir,'downloads'),{recursive:true});
   page=await browser.newPage({width:390,height:844,mobile:true,downloadPath:join(memoryDir,'downloads')});
   await page.command('Page.addScriptToEvaluateOnNewDocument',{source:"Object.defineProperty(indexedDB,'open',{value(){throw new DOMException('Synthetic IDB denial','SecurityError');}});"});
-  await page.goto(origin);await memoryProjectScenario({page,dir:memoryDir,check});await page.screenshot(join(memoryDir,'success.png'));await page.dispose();page=null;
+  await page.goto(origin);const memoryExpected=report.profiles[0].export.pages.map((p,i)=>({...p,name:['C.webp','A.jpg','B.png'][i],rotation:i===0?90:0}));await memoryProjectScenario({page,dir:memoryDir,check,fullProjectPath:join(output,'desktop','roundtrip.scanproof'),exportPdf:name=>exportPdf(memoryDir,name,memoryExpected),originalPdfBytes:await readFile(join(output,'desktop','project-before.pdf'))});await page.screenshot(join(memoryDir,'success.png'));await page.dispose();page=null;
   report.status='passed';
 }catch(error){
   report.status='failed';report.failure={profile:currentProfile,step:currentStep,message:error.message,stack:error.stack};console.error(`FAIL [${currentProfile}] ${currentStep}\n${error.message}`);

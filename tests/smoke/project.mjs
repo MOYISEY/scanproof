@@ -11,6 +11,20 @@ async function pick(page,path){await page.focus('#project-import');await page.fi
 async function apply(page){await ready(page);await page.focus('#project-apply');await page.key('Enter');await page.waitFor('replacement and autosave',()=>!document.querySelector('#project-dialog').open&&document.querySelector('#save-status').textContent==='Сохранён в этом браузере');}
 async function clear(page){await page.focus('#clear-button');await page.key('Enter');await page.focus('#confirm-clear');await page.key('Enter');await page.waitFor('cleared work',()=>document.querySelector('#page-count').textContent==='0'&&document.querySelector('#coverage-count').textContent==='0 / 0');}
 
+async function failPdfWithStateCheck({page,dir,snapshot,needsRecovery,onFailed}){
+  if(!await page.evaluate(()=>document.querySelector('#human-check').checked))await page.click('#human-check');
+  const before=await snapshot(),downloads=page.downloads.length;
+  await page.evaluate(()=>{window.__pdfOriginalBitmap=window.createImageBitmap;window.createImageBitmap=()=>Promise.reject(Error('Injected PDF decode failure'));});
+  try{
+    await page.click('#export-button');await page.waitFor('handled PDF error and unlocked UI',()=>document.querySelector('#notice').textContent.includes('Injected PDF decode failure')&&!document.querySelector('#export-button').disabled);
+    const notice=await page.evaluate(()=>document.querySelector('#notice').textContent);assert.match(notice,/Текущая работа остаётся открытой/);assert.doesNotMatch(notice,/Текущая работа сохранена/);
+    if(needsRecovery)assert.match(notice,/изменения не подтверждены в хранилище.*Скачайте проект перед закрытием/);else assert.doesNotMatch(notice,/Скачайте проект/);
+    assert.deepEqual(await snapshot(),before,'Failed PDF must not change current or persisted content');assert.equal(page.downloads.length,downloads,'Failure must not create a pretend PDF download');
+    assert.equal(await page.evaluate(()=>{const e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented;}),needsRecovery,'Existing unsaved guard must retain the real storage state');
+    await page.screenshot(join(dir,'pdf-failure-storage.png'));if(onFailed)await onFailed();
+  }finally{await page.evaluate(()=>{window.createImageBitmap=window.__pdfOriginalBitmap;delete window.__pdfOriginalBitmap;});}
+}
+
 export async function downloadProject(page,dir,name,expected){
   const count=page.downloads.length;await page.focus('#project-export');await page.key('Enter');
   const end=Date.now()+12000;let event;
@@ -60,13 +74,16 @@ export async function projectScenario({page,dir,check,exportPdf,saved}){
     await page.reload();const reloaded=await rawDraft(page);assert.deepEqual(reloaded,restored);assert.equal(await page.evaluate(()=>document.querySelector('#page-list .page-select[aria-pressed="true"]').dataset.id),original.selected);
     const next=await exportPdf('project-restored.pdf');assert.deepEqual(next.bytes,pdf.bytes,'Project restore must not change PDF image order/orientation/bytes');
   });
+  await check('PDF failure with a saved draft uses neutral copy; actual PDF retry preserves saved data',async()=>{
+    const stored=await rawDraft(page);await failPdfWithStateCheck({page,dir,snapshot:()=>rawDraft(page),needsRecovery:false});const retry=await exportPdf('pdf-after-failure.pdf');assert.deepEqual(retry.bytes,pdf.bytes);assert.deepEqual(await rawDraft(page),stored);
+  });
   await check('tasks-only project survives actual file export, replacement and reload',async()=>{
     await clear(page);await page.fill('#task-input','Tasks-only synthetic checklist');await page.click('#task-form button');await saved();const only=await rawDraft(page),file=await downloadProject(page,dir,'tasks-only.scanproof',only);assert.equal(file.meta.pages.length,0);
     await clear(page);await page.fill('#task-input','Temporary other checklist');await page.click('#task-form button');await saved();await pick(page,file.path);await apply(page);await page.reload();const restored=await rawDraft(page);assert.deepEqual(restored.tasks,only.tasks);assert.deepEqual(restored.pages,[]);assert.equal(restored.selected,null);assert.equal(await page.evaluate(()=>document.querySelector('#export-button').disabled),true);assert.equal(await page.evaluate(()=>document.querySelector('#project-export').disabled),false);
   });
 }
 
-export async function memoryProjectScenario({page,dir,check}){
+export async function memoryProjectScenario({page,dir,check,fullProjectPath,exportPdf,originalPdfBytes}){
   const guard=()=>page.evaluate(()=>{const e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented;});let file,expected;
   await check('memory-only tasks can download a real project without clearing dirty guard',async()=>{
     await page.fill('#task-input','Memory-only synthetic checklist');await page.click('#task-form button');assert.equal(await guard(),true);
@@ -76,5 +93,12 @@ export async function memoryProjectScenario({page,dir,check}){
   await check('portable tasks restore without IDB; confirmation warns, and unsaved guard stays active',async()=>{
     await clear(page);assert.equal(await guard(),false);await pick(page,file.path);await ready(page);assert.match(await page.evaluate(()=>document.querySelector('#project-replace-note').textContent),/Хранилище недоступно/);assert.equal(await guard(),false,'Preview is not a committed edit');await page.focus('#project-apply');await page.key('Enter');await page.waitFor('memory-only project applied',()=>!document.querySelector('#project-dialog').open&&document.querySelector('#coverage-count').textContent==='0 / 1');
     assert.equal(await guard(),true);assert.equal(await page.evaluate(()=>document.querySelector('.task-card').dataset.taskId),expected.tasks[0].id);assert.equal(await page.evaluate(()=>document.querySelector('#export-button').disabled),true);assert.deepEqual(page.errors,[]);assert.deepEqual(page.requests.filter(r=>r.method!=='GET'),[]);
+  });
+  await check('PDF failure without IDB offers a working project backup, preserves memory, and retries PDF',async()=>{
+    await pick(page,fullProjectPath);await ready(page);await page.focus('#project-apply');await page.key('Enter');await page.waitFor('full project applied in memory',()=>!document.querySelector('#project-dialog').open&&document.querySelector('#page-count').textContent==='3');
+    const bytes=await readFile(fullProjectPath),meta=JSON.parse(bytes.subarray(16,16+bytes.readUInt32BE(12))),expected={tasks:meta.tasks,selected:meta.selected,pages:meta.pages.map(({id,name,rotation,hash,taskIds})=>({id,name,rotation,hash,taskIds}))};
+    const snapshot=()=>page.evaluate(()=>({pages:[...document.querySelectorAll('#page-list .page-card')].map(e=>e.dataset.id),tasks:[...document.querySelectorAll('.task-card')].map(e=>({id:e.dataset.taskId,label:e.querySelector('strong').textContent})),selected:document.querySelector('.page-select[aria-pressed="true"]').dataset.id,coverage:document.querySelector('#coverage-count').textContent,saveStatus:document.querySelector('#save-status').textContent}));
+    await failPdfWithStateCheck({page,dir,snapshot,needsRecovery:true,onFailed:async()=>{await downloadProject(page,dir,'pdf-error-recovery.scanproof',expected);assert.equal(await guard(),true);}});
+    const before=await snapshot(),retry=await exportPdf('memory-pdf-after-failure.pdf');assert.deepEqual(retry.bytes,originalPdfBytes);assert.deepEqual(await snapshot(),before);assert.equal(await guard(),true);assert.deepEqual(page.errors,[]);
   });
 }
