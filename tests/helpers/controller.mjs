@@ -21,7 +21,9 @@ export async function controller({openFails=false,writeFails=false,saved}={}){
   const core=new vm.SourceTextModule(await readFile(new URL('../../src/core.mjs',import.meta.url),'utf8'),{context});
   const store=new vm.SourceTextModule(['acquireDraftLock','openDraft','readDraft','writeDraft','readSelection','writeSelection','eraseDraft'].map(name=>`export const ${name}=(...args)=>__storage.${name}(...args);`).join('\n'),{context});
   const images=new vm.SourceTextModule(`export async function importImage(file){return{id:crypto.randomUUID(),name:file.name,size:file.size,blob:file,preview:new Blob(['synthetic preview'],{type:'image/jpeg'}),width:1,height:1,rotation:0,hash:'a'.repeat(64),taskIds:[],analysis:{blank:false,darkRatio:.1,deviation:3}};}export async function drawPage(){throw Error('No PDF/image operations in durability tests');}export async function canvasBlob(){throw Error('No encoding in durability tests');}export async function demoFiles(){return [];}export async function tick(){}`,{context});
-  await app.link(path=>({'./core.mjs':core,'./storage.mjs':store,'./images.mjs':images}[path]));await app.evaluate();await context.__init;
+  // Portable-file UI is outside these existing durability/import controller tests.
+  const projects=new vm.SourceTextModule('export function mountProjectControls(){return {sync(){}}}',{context});
+  await app.link(path=>({'./core.mjs':core,'./storage.mjs':store,'./images.mjs':images,'./project-controls.mjs':projects}[path]));await app.evaluate();await context.__init;
   const inspect=()=>context.__inspect(),flush=async()=>{await inspect().saveQueue;};
   return {storage,element,inspect,flush,
     unload(){const event={defaultPrevented:false,returnValue:undefined,preventDefault(){this.defaultPrevented=true;}};windowHandlers.get('beforeunload')(event);return event;},

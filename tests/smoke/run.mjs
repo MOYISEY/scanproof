@@ -1,3 +1,4 @@
+import {projectScenario,memoryProjectScenario} from './project.mjs';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {spawnSync} from 'node:child_process';
@@ -13,7 +14,7 @@ import {assertPdfImages,inspectPdf} from './pdf.mjs';
 const root=resolve(fileURLToPath(new URL('../../',import.meta.url))),artifactRoot=join(root,'artifacts','smoke');
 await mkdir(artifactRoot,{recursive:true});const output=await mkdtemp(join(artifactRoot,'run-'));
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
-const production=['index.html','icon.svg','src/app.mjs','src/core.mjs','src/images.mjs','src/storage.mjs','src/styles.css'];
+const production=['index.html','icon.svg','src/app.mjs','src/core.mjs','src/images.mjs','src/storage.mjs','src/styles.css','src/project.mjs','src/project-controls.mjs'];
 const initialHashes=Object.fromEntries(await Promise.all(production.map(async path=>[path,sha(await readFile(join(root,path)))])));
 const report={status:'running',startedAt:new Date().toISOString(),node:process.version,platform:process.platform,steps:[],profiles:[],errors:[],coverageGaps:['Chromium only; mobile is emulation, not a physical device','File input uses CDP setFileInputFiles; native OS picker is not exercised','PDF checker verifies xref, page order, JPEG hashes/dimensions and A4 orientation; it is not a full raster PDF renderer','No PDF/HEIC import or OCR is claimed by the product']};
 let browser,server,page,currentStep='setup',currentProfile='setup',cleanupError;
@@ -121,11 +122,17 @@ try{
     await check('390px-compatible editor uses Tab/Escape without overflow',async()=>{
       await openEdit(q2);assert.equal(await page.evaluate(width=>document.documentElement.scrollWidth<=width,viewport.width),true);assert.equal(await page.evaluate(width=>{const r=document.querySelector('.task-edit-form').getBoundingClientRect();return r.left>=0&&r.right<=width;},viewport.width),true);await page.key('Tab');assert.equal((await active()).tag,'BUTTON');assert.equal(await page.evaluate(()=>document.activeElement.type),'submit');await page.key('Escape');assert.equal((await active()).page,q2);
     });
+    await projectScenario({page,dir:profileDir,check,exportPdf:name=>exportPdf(profileDir,name,expected),saved});
     await check('no page exceptions, broken assets or upload/external requests',async()=>{
       assert.deepEqual(page.errors,[],'Page must not emit uncaught JS exceptions');assert.deepEqual(page.responses,[],'All app assets must return successful HTTP responses');assert.deepEqual(page.requests.filter(r=>!r.url.startsWith(origin+'/')&&!r.url.startsWith('blob:'+origin+'/')&&r.url!=='about:blank'),[],'App requests must stay on the test origin/blob URLs');assert.deepEqual(page.requests.filter(r=>!['GET','HEAD'].includes(r.method)),[],'App must not upload files or send mutating requests');
     });
     await page.evaluate(()=>document.querySelector('#notice').hidden=true);await page.screenshot(join(profileDir,'success.png'));report.profiles.push({...viewport,requests:page.requests,export:before.result});await page.dispose();page=null;
   }
+  currentProfile='memory-only-390';
+  const memoryDir=join(output,currentProfile);await mkdir(join(memoryDir,'downloads'),{recursive:true});
+  page=await browser.newPage({width:390,height:844,mobile:true,downloadPath:join(memoryDir,'downloads')});
+  await page.command('Page.addScriptToEvaluateOnNewDocument',{source:"Object.defineProperty(indexedDB,'open',{value(){throw new DOMException('Synthetic IDB denial','SecurityError');}});"});
+  await page.goto(origin);await memoryProjectScenario({page,dir:memoryDir,check});await page.screenshot(join(memoryDir,'success.png'));await page.dispose();page=null;
   report.status='passed';
 }catch(error){
   report.status='failed';report.failure={profile:currentProfile,step:currentStep,message:error.message,stack:error.stack};console.error(`FAIL [${currentProfile}] ${currentStep}\n${error.message}`);

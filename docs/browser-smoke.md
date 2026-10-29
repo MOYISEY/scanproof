@@ -16,7 +16,7 @@ There is no manual server step. The runner builds `dist/`, starts a GET/HEAD-onl
 
 ## Assertions
 
-Each run performs 17 named checks in both desktop (1440×1000) and touch/mobile emulation (390×844):
+Each run performs 24 named checks in both desktop (1440×1000) and touch/mobile emulation (390×844):
 
 - Empty startup, disabled export and a visible error for blank task input.
 - Atomic rejection of a valid + corrupt image batch, followed by real JPG/PNG/WebP input, decoded thumbnails and exact file names.
@@ -33,6 +33,10 @@ Each run performs 17 named checks in both desktop (1440×1000) and touch/mobile 
 - No uncaught page exceptions, failed asset responses, external app requests or mutating network requests.
 
 Image fixtures are generated synthetic sheets, independently of the app's image/PDF modules. Expected rotated JPEGs are prepared directly with Canvas from the original fixtures. The downloaded PDF is read in Node: xref offsets, stream lengths, page count, image JPEG hashes/dimensions, A4 orientation, centered placement and aspect ratio are asserted. Expectations are generated per run, so browser font/encoder differences do not require a platform-specific golden file.
+
+## Portable project coverage
+
+The suite also performs actual .scanproof downloads and file-input restores. It independently reads the binary header/metadata and hashes original image payloads. On both viewports it checks preview/Escape/Cancel, active-decoder cancellation, repeated corrupt/unknown-version/truncated input, literal filenames, explicit replacement/reload, tasks-only files, and PDF byte equivalence after restoration. Two additional 390 px checks inject IDB.open denial: a real tasks-only project download must not clear the unsaved guard, and restoring it in memory must keep that guard. Total: 50 checks. This denial is synthetic, not a claim of testing physical disk exhaustion.
 
 ## Results and failure diagnosis
 
