@@ -3,6 +3,7 @@ import {readFile,writeFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
+import {checkImageCancellation} from './import-cancel.mjs';
 const sha=bytes=>createHash('sha256').update(bytes).digest('hex');
 
 async function rawDraft(page){return page.evaluate(async()=>{const s=await import('./src/storage.mjs'),d=await s.readDraft();return {tasks:d.tasks,pages:d.pages.map(p=>({id:p.id,name:p.name,rotation:p.rotation,hash:p.hash,taskIds:p.taskIds})),selected:(await s.readSelection())??d.selected,savedAt:d.savedAt};});}
@@ -83,7 +84,7 @@ export async function projectScenario({page,dir,check,exportPdf,saved}){
   });
 }
 
-export async function memoryProjectScenario({page,dir,check,fullProjectPath,exportPdf,originalPdfBytes}){
+export async function memoryProjectScenario({page,dir,check,fullProjectPath,imagePath,exportPdf,originalPdfBytes}){
   const guard=()=>page.evaluate(()=>{const e=new Event('beforeunload',{cancelable:true});window.dispatchEvent(e);return e.defaultPrevented;});let file,expected;
   await check('memory-only tasks can download a real project without clearing dirty guard',async()=>{
     await page.fill('#task-input','Memory-only synthetic checklist');await page.click('#task-form button');assert.equal(await guard(),true);
@@ -101,4 +102,5 @@ export async function memoryProjectScenario({page,dir,check,fullProjectPath,expo
     await failPdfWithStateCheck({page,dir,snapshot,needsRecovery:true,onFailed:async()=>{await downloadProject(page,dir,'pdf-error-recovery.scanproof',expected);assert.equal(await guard(),true);}});
     const before=await snapshot(),retry=await exportPdf('memory-pdf-after-failure.pdf');assert.deepEqual(retry.bytes,originalPdfBytes);assert.deepEqual(await snapshot(),before);assert.equal(await guard(),true);assert.deepEqual(page.errors,[]);
   });
+  await check('memory-only image cancellation retains dirty work and recovery advice; same-file retry succeeds',()=>checkImageCancellation({page,dir,imagePath,needsRecovery:true,snapshot:()=>page.evaluate(()=>({pages:[...document.querySelectorAll('#page-list .page-card')].map(e=>e.dataset.id),tasks:[...document.querySelectorAll('.task-card')].map(e=>({id:e.dataset.taskId,label:e.querySelector('strong').textContent})),selected:document.querySelector('.page-select[aria-pressed="true"]').dataset.id,coverage:document.querySelector('#coverage-count').textContent}))}));
 }

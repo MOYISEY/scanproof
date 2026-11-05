@@ -1,4 +1,5 @@
 import {projectScenario,memoryProjectScenario} from './project.mjs';
+import {checkImageCancellation} from './import-cancel.mjs';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {spawnSync} from 'node:child_process';
@@ -122,6 +123,7 @@ try{
     await check('390px-compatible editor uses Tab/Escape without overflow',async()=>{
       await openEdit(q2);assert.equal(await page.evaluate(width=>document.documentElement.scrollWidth<=width,viewport.width),true);assert.equal(await page.evaluate(width=>{const r=document.querySelector('.task-edit-form').getBoundingClientRect();return r.left>=0&&r.right<=width;},viewport.width),true);await page.key('Tab');assert.equal((await active()).tag,'BUTTON');assert.equal(await page.evaluate(()=>document.activeElement.type),'submit');await page.key('Escape');assert.equal((await active()).page,q2);
     });
+    await check('repeated active image cancellation preserves work; same-file retry and reload retain UUIDs',()=>checkImageCancellation({page,dir:profileDir,imagePath:fixtures.paths['A.jpg'],snapshot:state,needsRecovery:false,saved}));
     await projectScenario({page,dir:profileDir,check,exportPdf:name=>exportPdf(profileDir,name,expected),saved});
     await check('no page exceptions, broken assets or upload/external requests',async()=>{
       assert.deepEqual(page.errors,[],'Page must not emit uncaught JS exceptions');assert.deepEqual(page.responses,[],'All app assets must return successful HTTP responses');assert.deepEqual(page.requests.filter(r=>!r.url.startsWith(origin+'/')&&!r.url.startsWith('blob:'+origin+'/')&&r.url!=='about:blank'),[],'App requests must stay on the test origin/blob URLs');assert.deepEqual(page.requests.filter(r=>!['GET','HEAD'].includes(r.method)),[],'App must not upload files or send mutating requests');
@@ -132,7 +134,7 @@ try{
   const memoryDir=join(output,currentProfile);await mkdir(join(memoryDir,'downloads'),{recursive:true});
   page=await browser.newPage({width:390,height:844,mobile:true,downloadPath:join(memoryDir,'downloads')});
   await page.command('Page.addScriptToEvaluateOnNewDocument',{source:"Object.defineProperty(indexedDB,'open',{value(){throw new DOMException('Synthetic IDB denial','SecurityError');}});"});
-  await page.goto(origin);const memoryExpected=report.profiles[0].export.pages.map((p,i)=>({...p,name:['C.webp','A.jpg','B.png'][i],rotation:i===0?90:0}));await memoryProjectScenario({page,dir:memoryDir,check,fullProjectPath:join(output,'desktop','roundtrip.scanproof'),exportPdf:name=>exportPdf(memoryDir,name,memoryExpected),originalPdfBytes:await readFile(join(output,'desktop','project-before.pdf'))});await page.screenshot(join(memoryDir,'success.png'));await page.dispose();page=null;
+  await page.goto(origin);const memoryExpected=report.profiles[0].export.pages.map((p,i)=>({...p,name:['C.webp','A.jpg','B.png'][i],rotation:i===0?90:0}));await memoryProjectScenario({page,dir:memoryDir,check,fullProjectPath:join(output,'desktop','roundtrip.scanproof'),imagePath:join(output,'desktop','fixtures','A.jpg'),exportPdf:name=>exportPdf(memoryDir,name,memoryExpected),originalPdfBytes:await readFile(join(output,'desktop','project-before.pdf'))});await page.screenshot(join(memoryDir,'success.png'));await page.dispose();page=null;
   report.status='passed';
 }catch(error){
   report.status='failed';report.failure={profile:currentProfile,step:currentStep,message:error.message,stack:error.stack};console.error(`FAIL [${currentProfile}] ${currentStep}\n${error.message}`);
