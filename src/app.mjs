@@ -93,7 +93,7 @@ async function importFiles(files,{demo=false}={}){
       try{staged.push(await importImage(files[i]));}catch(e){throw Error(`${files[i].name}: ${e.message}`);}
       await tick();if(token.cancelled)break;
     }
-    if(token.cancelled){notice('Импорт отменён. Текущая работа сохранена.');return;}
+    if(token.cancelled){notice(`Импорт отменён. Текущая работа не изменена.${unsavedContent?' Скачайте проект перед закрытием.':''}`);return;}
     const nextTasks=demo?addTasks(state.tasks,'Задание 1: уравнение\nЗадание 2: площадь\nЗадание 3: доказательство',()=>crypto.randomUUID()):state.tasks;
     state.pages=[...state.pages,...staged];state.selected=staged[0].id;state.tasks=nextTasks;
     for(const removed of undo)release(removed.page.id);
