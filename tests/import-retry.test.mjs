@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {controller} from './helpers/controller.mjs';
+import {controller,deferred,turn} from './helpers/controller.mjs';
 
 const choose=async(app,files)=>{app.element('#file-input').value='selected-synthetic-fixture';await app.element('#file-input').handlers.get('change')({target:{files}});await app.flush();};
 const snapshot=app=>structuredClone(app.inspect().state);
@@ -34,4 +34,25 @@ test('closing the file chooser leaves saved content, view and dirty guard unchan
   const app=await controller();await app.importPages();await app.task('Synthetic task');const before=snapshot(app),writes=app.storage.writes;
   for(let i=0;i<2;i++)app.element('#file-input').handlers.get('cancel')();
   assert.deepEqual(snapshot(app),before);assert.equal(app.storage.writes,writes);assert.equal(app.inspect().unsavedContent,false);assert.equal(app.unload().defaultPrevented,false);assert.match(app.element('#notice').textContent,/Выбор файлов закрыт/);
+});
+
+test('cancelling an active import preserves work without claiming unconfirmed storage was saved',async()=>{
+  for(const options of [{},{openFails:true},{writeFails:true}]){
+    let gate;
+    const app=await controller({...options,imageTick:()=>gate?.promise});
+    await app.importPages();await app.task('Existing synthetic task');
+    const before=snapshot(app),dirty=app.inspect().unsavedContent,writes=app.storage.writes;
+    gate=deferred();
+    const pending=choose(app,[new File(['synthetic pending'],'pending.png',{type:'image/png'})]);
+    await turn();assert.equal(app.inspect().busy,true);
+    app.element('#cancel-import').handlers.get('click')();gate.resolve();await pending;
+    assert.deepEqual(snapshot(app),before);assert.equal(app.storage.writes,writes);
+    assert.equal(app.inspect().unsavedContent,dirty);assert.equal(app.unload().defaultPrevented,dirty);
+    assert.match(app.element('#notice').textContent,/Текущая работа не изменена/);
+    assert.doesNotMatch(app.element('#notice').textContent,/Текущая работа сохранена/);
+    if(dirty)assert.match(app.element('#notice').textContent,/Скачайте проект перед закрытием/);
+    assert.equal(app.inspect().busy,false);
+    gate=null;await choose(app,[new File(['synthetic retry'],'pending.png',{type:'image/png'})]);
+    assert.equal(app.inspect().state.pages.length,3);
+  }
 });

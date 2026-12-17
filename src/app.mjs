@@ -1,9 +1,11 @@
+import {mountProjectControls} from './project-controls.mjs';
 import {LIMITS,validateBatch,movePage,removePage,restorePage,review,addTasks,renameTask,makePdf,validateDraft} from './core.mjs';
 import {acquireDraftLock,openDraft,readDraft,writeDraft,readSelection,writeSelection,eraseDraft} from './storage.mjs';
 import {importImage,drawPage,canvasBlob,demoFiles,tick} from './images.mjs';
 const $=s=>document.querySelector(s), esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let state={pages:[],tasks:[],selected:null},undo=[],busy=false,importToken=null,dbReady=false,ready=false,recoveryMode=false,saveQueue=Promise.resolve(),revision=0,saveEpoch=0,unsavedContent=false,editingTask=null,downloadUrl=null,noticeTimer,busyFocus=null,zoomReturnFocus=null;
 const urls=new Map();
+let projectTools;
 const current=()=>state.pages.find(p=>p.id===state.selected);
 function previewUrl(p){if(!urls.has(p.id))urls.set(p.id,URL.createObjectURL(p.preview));return urls.get(p.id);}
 function release(id){if(urls.has(id)){URL.revokeObjectURL(urls.get(id));urls.delete(id);}}
@@ -11,10 +13,10 @@ function notice(message,error=false){clearTimeout(noticeTimer);$('#notice').text
 function invalidate(){revision++;$('#human-check').checked=false;if(downloadUrl){URL.revokeObjectURL(downloadUrl);downloadUrl=null;}$('#download-result').hidden=true;}
 function queueSave(write){
   if(recoveryMode){document.querySelector('#save-status').textContent='Повреждённый черновик сохранён; автосохранение приостановлено';return;}
-  if(!dbReady){$('#save-status').textContent='Недоступен — сохраните PDF перед закрытием';return;}
+  if(!dbReady){$('#save-status').textContent='Недоступен — скачайте проект';return;}
   $('#save-status').textContent='Сохраняем на устройстве…';
   const epoch=++saveEpoch;
-  saveQueue=saveQueue.then(write).then(()=>{if(epoch===saveEpoch)$('#save-status').textContent='Сохранён в этом браузере';}).catch(()=>{if(epoch===saveEpoch)$('#save-status').textContent='Не сохранён: мало места или запрет браузера';notice('Не удалось сохранить черновик. Текущая работа остаётся открытой. Скачайте PDF перед закрытием.',true);});
+  saveQueue=saveQueue.then(write).then(()=>{if(epoch===saveEpoch)$('#save-status').textContent='Сохранён в этом браузере';}).catch(()=>{if(epoch===saveEpoch)$('#save-status').textContent='Не сохранён: мало места или запрет браузера';notice('Не удалось сохранить черновик. Текущая работа остаётся открытой. Скачайте проект перед закрытием.',true);});
 }
 function persist(){
   // Capture content now and serialize all writes, including view-only metadata.
@@ -56,6 +58,7 @@ function restoreFocus(mark){
 }
 function lock(value){if(value&&!busy)busyFocus=rememberFocus();busy=value;render();if(!value){if(document.activeElement===document.body)restoreFocus(busyFocus);busyFocus=null;}}
 function render(){
+  projectTools?.sync();
   const focused=document.activeElement,focusMark=rememberFocus(focused);
   const r=review(state.pages,state.tasks),p=current();
   $('#page-count').textContent=state.pages.length;$('#drop-zone').hidden=state.pages.length>0;$('#page-hint').textContent=state.pages.length?`${(state.pages.reduce((s,p)=>s+p.size,0)/1024/1024).toFixed(1)} из 50 МБ · Стрелки меняют порядок. Можно перетаскивать.`:'HEIC, PDF и анимация не поддерживаются. Ошибка импорта не затронет черновик.';
@@ -90,7 +93,7 @@ async function importFiles(files,{demo=false}={}){
       try{staged.push(await importImage(files[i]));}catch(e){throw Error(`${files[i].name}: ${e.message}`);}
       await tick();if(token.cancelled)break;
     }
-    if(token.cancelled){notice('Импорт отменён. Текущая работа сохранена.');return;}
+    if(token.cancelled){notice(`Импорт отменён. Текущая работа не изменена.${unsavedContent?' Скачайте проект перед закрытием.':''}`);return;}
     const nextTasks=demo?addTasks(state.tasks,'Задание 1: уравнение\nЗадание 2: площадь\nЗадание 3: доказательство',()=>crypto.randomUUID()):state.tasks;
     state.pages=[...state.pages,...staged];state.selected=staged[0].id;state.tasks=nextTasks;
     for(const removed of undo)release(removed.page.id);
@@ -142,7 +145,10 @@ $('#export-button').addEventListener('click',async()=>{
     const pdf=makePdf(images);downloadUrl=URL.createObjectURL(new Blob([pdf],{type:'application/pdf'}));const name=`ScanProof-${new Date().toISOString().slice(0,10)}.pdf`;
     const a=document.createElement('a');a.href=downloadUrl;a.download=name;a.click();
     $('#download-result').hidden=false;$('#download-result').innerHTML=`<strong>PDF подготовлен · ${(pdf.length/1024/1024).toFixed(1)} МБ</strong><a href="${downloadUrl}" download="${name}">Скачать PDF ещё раз</a><span>Откройте файл и проверьте результат перед отправкой.</span>`;notice('PDF подготовлен в выбранном порядке. Проверьте скачанный файл.');
-  }catch(e){notice(`Экспорт не выполнен: ${e.message} Текущая работа сохранена.`,true);}finally{lock(false);}
+  }catch(e){
+    const recoveryHint=(!dbReady||recoveryMode||unsavedContent)?' Последние изменения не подтверждены в хранилище. Скачайте проект перед закрытием.':'';
+    notice(`Экспорт не выполнен: ${e.message} Текущая работа остаётся открытой.${recoveryHint}`,true);
+  }finally{lock(false);}
 });
 window.addEventListener('beforeunload',e=>{if(busy||unsavedContent||$('#save-status').textContent.includes('Сохраняем')||((!dbReady||recoveryMode)&&state.pages.length)||$('#save-status').textContent.startsWith('Не сохранён')){e.preventDefault();e.returnValue='';}});
 async function init(){
@@ -177,8 +183,13 @@ async function init(){
       }
       $('#save-status').textContent=recoveryMode?'Повреждённый черновик сохранён; автосохранение приостановлено':state.pages.length||state.tasks.length?'Восстановлен в этом браузере':'Хранится только в этом браузере';
     }
-    catch{dbReady=false;$('#save-status').textContent='Недоступен — сохраните PDF перед закрытием';notice('Локальное хранилище недоступно. Можно работать, но черновик исчезнет после закрытия.',true);}
+    catch{dbReady=false;$('#save-status').textContent='Недоступен — скачайте проект';notice('Локальное хранилище недоступно. Можно работать, но черновик исчезнет после закрытия.',true);}
     ready=true;document.body.dataset.ready='true';render();
   }catch{notice('Не удалось безопасно открыть черновик. Закройте другие вкладки и обновите страницу.',true);document.body.dataset.ready='blocked';}
 }
+projectTools=mountProjectControls({
+  getState:()=>({...state,revision}),isBlocked:()=>busy||!ready,setBusy:lock,notify:notice,
+  storageNote:()=>recoveryMode?'Старый черновик остаётся в карантине; новая работа будет только в памяти до явной очистки.':!dbReady?'Хранилище недоступно: сохраните файл проекта перед закрытием.':'',
+  replaceState:next=>{for(const id of urls.keys())release(id);state=next;undo=[];editingTask=null;$('#task-input').value='';changed();}
+});
 init();
