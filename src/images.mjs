@@ -18,7 +18,10 @@ export async function importImage(file) {
   const blob=new Blob([bytes],{type:info.type});
   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
   const page={id:crypto.randomUUID(),name:file.name,size:file.size,blob,hash,rotation:0,taskIds:[],width:0,height:0};
-  const bitmap=await createImageBitmap(blob);page.width=bitmap.width;page.height=bitmap.height;bitmap.close();
+  let bitmap;
+  try {bitmap=await createImageBitmap(blob);}
+  catch(cause) {throw Error('Не удалось открыть фото. Выберите другую копию файла или сохраните фото заново.',{cause});}
+  page.width=bitmap.width;page.height=bitmap.height;bitmap.close();
   const sample=await drawPage(page,640),ctx=sample.getContext('2d',{willReadFrequently:true});
   page.analysis=analyzePixels(ctx.getImageData(0,0,sample.width,sample.height).data);
   page.preview=await canvasBlob(await drawPage(page,1100));
