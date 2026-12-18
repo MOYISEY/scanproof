@@ -74,6 +74,11 @@ try{
     });
     await check('failed image batch is atomic; real JPG/PNG/WebP import succeeds',async()=>{
       fixtures=await createFixtures(page,fixtureDir);await page.files([fixtures.paths['A.jpg'],fixtures.paths.corrupt]);await idle();assert.equal(await text('#page-count'),'0','A valid + corrupt batch must not partially import');assert.match(await text('#notice'),/не импортирован/);
+      const damaged=join(fixtureDir,'truncated.png');
+      await writeFile(damaged,(await readFile(fixtures.paths['B.png'])).subarray(0,36));
+      await page.files([fixtures.paths['A.jpg'],damaged]);await idle();
+      assert.equal(await text('#notice'),'Набор не импортирован. truncated.png: Не удалось открыть фото. Выберите другую копию файла или сохраните фото заново. Текущая работа не изменена.');
+      assert.equal(await text('#page-count'),'0','A valid file plus a truncated PNG must be rejected as a whole');
       await page.files(['A.jpg','B.png','C.webp'].map(n=>fixtures.paths[n]));await idle();await saved();assert.equal(await text('#page-count'),'3');
       await page.waitFor('three decoded thumbnails',()=>[...document.querySelectorAll('.page-thumbnail img')].length===3&&[...document.querySelectorAll('.page-thumbnail img')].every(i=>i.complete&&i.naturalWidth>100));
       assert.deepEqual((await state()).pages.map(p=>p.name),['A.jpg','B.png','C.webp']);ids=Object.fromEntries((await state()).pages.map(p=>[p.name,p.id]));
